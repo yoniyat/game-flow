@@ -8,6 +8,8 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -38,6 +40,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     var bgImage: Bitmap? = null
         set(v) { field = v; invalidate() }
     var emptyHint = ""
+    var typeface: Typeface? = null
+        set(t) { field = t; txt.typeface = t; mark.typeface = t; xt.typeface = t; invalidate() }
+    var model: GlbModel? = null
+        set(m) { field = m; modelBmp = null; invalidate() }
     var onLaunch: (Item) -> Unit = {}
     var onLong: (Item) -> Unit = {}
     var onTick: () -> Unit = {}
@@ -120,7 +126,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         return dt
     }
 
-    private fun drawFx(c: Canvas, w: Float, h: Float) {
+    private fun drawFx(c: Canvas, w: Float, h: Float, waves: Boolean = true) {
         val dt = tick()
         for (j in 0..2) {
             val bx = w * (.2f + .3f * j) + sin(tNow * .15f + j * 2f) * w * .08f
@@ -129,7 +135,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             glowP[j].alpha = 55
             c.drawBitmap(glow, null, RectF(bx - rad, by - rad, bx + rad, by + rad), glowP[j])
         }
-        for (k in 0..1) {
+        if (waves) for (k in 0..1) {
             val base = h * (.78f + .08f * k)
             val amp = h * (.05f + .02f * k)
             wave.reset()
@@ -233,14 +239,14 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     }
 
     // Tile with slight 3D turn, soft reflection and a gradient glow border when selected
-    private fun tile3d(c: Canvas, i: Item, cx: Float, cy: Float, size: Float, alpha: Int, rot: Float, z: Float, near: Float) {
+    private fun tile3d(c: Canvas, i: Item, cx: Float, cy: Float, size: Float, alpha: Int, rot: Float, z: Float, near: Float, refl: Boolean = true) {
         val half = size * aspOf(i) / 2
         val r = RectF(-half, -size / 2, half, size / 2)
         cam.save(); cam.translate(0f, 0f, z); cam.rotateY(rot); cam.getMatrix(m); cam.restore()
         m.postTranslate(cx, cy)
         c.save(); c.concat(m)
         p.alpha = alpha; c.drawBitmap(artOf(i), null, r, p); p.alpha = 255
-        val art = artOf(i); val n = 12; val frac = .3f
+        val art = artOf(i); val n = if (refl) 12 else 0; val frac = .3f
         c.save(); c.translate(0f, 2 * r.bottom); c.scale(1f, -1f)
         for (k in 0 until n) {
             val src = Rect(0, (art.height * (1f - (k + 1) * frac / n)).toInt(), art.width, (art.height * (1f - k * frac / n)).toInt())
@@ -275,7 +281,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             c.drawRect(0f, 0f, w, h, dim)
         }
         val hb = hoverBmp
-        if (hb != null && hoverA > .01f) {
+        if (mode != 0 && hb != null && hoverA > .01f) {
             val sc = max(w / hb.width, h / hb.height)
             val dw = hb.width * sc; val dh = hb.height * sc
             p.alpha = (hoverA * 130).toInt().coerceIn(0, 255)
@@ -283,7 +289,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             p.alpha = 255
         }
         if (mode == 0) {
-            if (fx) tick()
+            if (fx) drawFx(c, w, h, false)
             if (bgImage == null) xmbWaves(c, w, h)
         } else {
             if (fx) drawFx(c, w, h)
@@ -302,14 +308,14 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         val hint = "A / tap: launch · X / long-press: game options · Start: settings"
         if (mode == 0) {
             txt.textSize = 32f; txt.alpha = 150
-            c.drawText(hint, w / 2, h * .94f, txt)
+            c.drawText(hint, w / 2, h * .96f, txt)
         } else {
             txt.textSize = 58f; c.drawText(cur.label, w / 2, h * .86f, txt)
             txt.textSize = 34f; txt.alpha = 140
             c.drawText(hint, w / 2, h * .86f + 60f, txt)
         }
         txt.alpha = 255
-        if (fx) postInvalidateOnAnimation()
+        if (fx || (mode == 0 && model != null)) postInvalidateOnAnimation()
     }
 
     // ---- Default "Flow": PSP-style XMB (icon row on top, selected game listed underneath) ----
@@ -320,11 +326,11 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     private fun xmbSel() = width * .23f
     private fun xmbStep() = min(height * .27f, width * .2f)
     private fun xmbX(d: Float) = xmbSel() + d * xmbStep() + d.coerceIn(-1f, 1f) * height * .07f
-    private fun xmbSize(near: Float) = height * (.13f + .09f * near)
+    private fun xmbSize(near: Float) = height * (.115f + .085f * near)
 
     private fun xmbTap(x: Float, y: Float) {
         val h = height.toFloat()
-        if (y in h * .42f..h * .6f) { launchCurrent(); return }
+        if (y in h * .44f..h * .62f) { launchCurrent(); return }
         var best = -1; var bd = Float.MAX_VALUE
         for (i in items.indices) {
             val d = i - pos
@@ -355,13 +361,38 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         }
     }
 
+    private var modelBmp: Bitmap? = null
+    private val modelBusy = AtomicBoolean(false)
+    private val modelExec = Executors.newSingleThreadExecutor { r -> Thread(r).apply { isDaemon = true } }
+
+    private fun requestModelFrame() {
+        val m = model ?: return
+        if (!modelBusy.compareAndSet(false, true)) return
+        val yaw = ((System.nanoTime() / 1_000_000L) % 18000L) / 18000f * tau
+        modelExec.execute {
+            try { val b = m.render(yaw); if (model === m) modelBmp = b } catch (e: Exception) { }
+            finally { modelBusy.set(false) }
+        }
+    }
+
+    private fun drawModel(c: Canvas, w: Float, h: Float) {
+        requestModelFrame()
+        val b = modelBmp ?: return
+        val box = h * .36f; val cx = w / 2; val cy = h * .765f
+        fillP.color = 0x30000000
+        c.drawOval(RectF(cx - box * .34f, cy + box * .40f, cx + box * .34f, cy + box * .50f), fillP)
+        c.drawBitmap(b, null, RectF(cx - box / 2, cy - box / 2, cx + box / 2, cy + box / 2), p)
+    }
+
     private fun flowXmb(c: Canvas, w: Float, h: Float) {
-        val cy = h * .26f
+        val cy = h * .24f
         xt.setShadowLayer(h * .006f, 0f, h * .002f, 0x66000000)
+        if (model != null) drawModel(c, w, h)
         for (i in order()) {
             val d = i - pos
             if (abs(d) > 7) continue
             val near = 1f - min(1f, abs(d))
+            val sg = d.coerceIn(-1f, 1f)
             val x = xmbX(d); val size = xmbSize(near)
             if (x < -size || x > w + size) continue
             if (near > .02f) {
@@ -370,10 +401,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
                 c.drawBitmap(glow, null, RectF(x - r, cy - r, x + r, cy + r), p)
                 p.alpha = 255
             }
-            tile(c, items[i], x, cy, size, (165 + 90 * near).toInt(), 0, 0f)
+            tile3d(c, items[i], x, cy - near * size * .03f, size, (165 + 90 * near).toInt(), -sg * 22f, abs(sg) * size * .18f, near, false)
             if (near > .05f) {
                 xt.textAlign = Paint.Align.CENTER; xt.textSize = h * .045f; xt.alpha = (255 * near).toInt()
-                c.drawText(items[i].label, x, cy + size / 2 + h * .06f, xt)
+                c.drawText(items[i].label, x, cy + size / 2 + h * .055f, xt)
             }
         }
         // Selected game as a list entry under the row
@@ -381,19 +412,22 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         val a = 1f - min(1f, abs(pos - idx) * 2f)
         if (a > .02f) {
             val cur = items[idx]
-            val isz = h * .13f
-            tile(c, cur, xmbSel(), h * .5f, isz, (255 * a).toInt(), 0, 0f)
-            val tx = xmbSel() + isz / 2 + h * .05f
+            val isz = h * .12f
+            var tx = xmbSel() - isz / 2
+            if (model == null) {
+                tile(c, cur, xmbSel(), h * .54f, isz, (255 * a).toInt(), 0, 0f)
+                tx = xmbSel() + isz / 2 + h * .05f
+            }
             val avail = w - tx - w * .04f
             xt.textAlign = Paint.Align.LEFT; xt.textSize = h * .066f
             val tw = xt.measureText(cur.label)
             if (tw > avail) xt.textSize *= avail / tw
             xt.alpha = (255 * a).toInt()
-            c.drawText(cur.label, tx, h * .485f, xt)
+            c.drawText(cur.label, tx, h * .525f, xt)
             xl.strokeWidth = max(2f, h * .004f); xl.alpha = (255 * a).toInt()
-            c.drawLine(tx, h * .50f, w - w * .02f, h * .50f, xl)
+            c.drawLine(tx, h * .54f, w - w * .02f, h * .54f, xl)
             xt.textSize = h * .045f; xt.alpha = (200 * a).toInt()
-            c.drawText("${idx + 1} of ${items.size}", tx, h * .55f, xt)
+            c.drawText("${idx + 1} of ${items.size}", tx, h * .595f, xt)
         }
         xt.clearShadowLayer()
     }

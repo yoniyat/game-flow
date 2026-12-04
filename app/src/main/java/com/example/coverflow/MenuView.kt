@@ -37,6 +37,7 @@ class MenuView(ctx: Context) : View(ctx) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; isFakeBoldText = true }
     private val panel = RectF()
+    fun setFont(t: android.graphics.Typeface?) { tp.typeface = t; invalidate() }
     private val list = RectF()
     private var sc = 1f
 

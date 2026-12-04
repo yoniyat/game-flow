@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -98,6 +99,7 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(flow)
         root.addView(menu)
+        loadFont()
         setContentView(root)
         flow.onLaunch = { item -> launch(item) }
         flow.onLong = { item -> gameMenu(item) }
@@ -162,6 +164,36 @@ class MainActivity : Activity() {
     }
 
     fun applyTheme() { flow.bgA = themes[themeIdx].second.toInt(); flow.bgB = themes[themeIdx].third.toInt() }
+    fun fontFile() = File(filesDir, "custom_font.ttf")
+    fun models() = File(filesDir, "models").apply { mkdirs() }
+    fun modelFile(pkg: String) = File(models(), "$pkg.glb")
+    val modelCache = LinkedHashMap<String, GlbModel>()
+    private var modelToken = 0
+    fun cacheModel(pkg: String, m: GlbModel) {
+        modelCache.remove(pkg); modelCache[pkg] = m
+        while (modelCache.size > 3) modelCache.remove(modelCache.keys.first())
+    }
+    // Shows the selected game's own 3D model (if it has one) in the space below the list
+    fun showModel(pkg: String?) {
+        val token = ++modelToken
+        if (pkg == null || pkg == SETTINGS_PKG) { flow.model = null; return }
+        val cached = modelCache[pkg]
+        if (cached != null) { flow.model = cached; return }
+        val f = modelFile(pkg)
+        flow.model = null
+        if (!f.exists()) return
+        Thread {
+            val m = try { GlbModel.parse(f.readBytes()) } catch (e: Throwable) { null }
+            runOnUiThread {
+                if (m != null) cacheModel(pkg, m)
+                if (token == modelToken) flow.model = m
+            }
+        }.start()
+    }
+    fun loadFont() {
+        val tf = try { fontFile().takeIf { it.exists() }?.let { android.graphics.Typeface.createFromFile(it) } } catch (e: Exception) { null }
+        flow.typeface = tf; flow.hud.setFont(tf); menu.setFont(tf)
+    }
     fun covers() = File(filesDir, "covers").apply { mkdirs() }
     fun bgs() = File(filesDir, "bg").apply { mkdirs() }
     fun loadBg() {
@@ -174,6 +206,7 @@ class MainActivity : Activity() {
     private fun onSelect(item: Item?) {
         if (item?.pkg == selPkg) return
         selPkg = item?.pkg
+        showModel(item?.pkg)
         cancelDwell()
         audio.stopGame()
         flow.showHover(null)
@@ -222,6 +255,8 @@ class MainActivity : Activity() {
             }
         }
         if (req == 8) pendingSound?.let { saveSound(uri, it) }
+        if (req == 10) saveFont(uri)
+        if (req == 11) saveModel(uri)
         if (req == 9) saveImage(uri, File(bgs(), "$pendingBg.jpg"), 1920) { loadBg(); menu.invalidate() }
     }
 

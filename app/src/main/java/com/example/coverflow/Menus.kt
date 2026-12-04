@@ -30,6 +30,7 @@ fun MainActivity.rootMenu(): Menu = Menu("Settings", listOf(
         themeIdx = (themeIdx + d + themes.size) % themes.size; prefs.edit().putInt("theme5", themeIdx).apply(); applyTheme()
     },
     act("Background picture", { if (File(bgs(), "$layout.jpg").exists()) "Set" else "None" }) { menu.push(bgMenu()) },
+    act("Font", { if (fontFile().exists()) "Custom" else "Default" }) { menu.push(fontMenu()) },
     tog("Particles & waves", { fx }) { fx = it; prefs.edit().putBoolean("fx", it).apply(); flow.fx = it },
     hdr("Sound"),
     tog("Sound effects", { audio.sound }) { audio.sound = it; prefs.edit().putBoolean("sound", it).apply() },
@@ -60,6 +61,11 @@ fun MainActivity.musicMenu(): Menu = Menu("Lobby music", listOf(
     act("Remove music file") { audio.musicFile().delete(); audio.stopMusic(); menu.back() }
 ))
 
+fun MainActivity.fontMenu(): Menu = Menu("Font", listOf(
+    act("Add font…") { pickFile(10) },
+    act("Use default font") { fontFile().delete(); loadFont(); menu.back() }
+))
+
 fun MainActivity.bgMenu(): Menu = Menu("Background picture", listOf(
     act("Choose picture") { pendingBg = layout; pickImage(9) },
     act("Remove picture") { File(bgs(), "$layout.jpg").delete(); loadBg(); menu.back() }
@@ -74,6 +80,12 @@ fun MainActivity.gameMenu(item: Item) {
         act("Remove cover image") { File(covers(), item.pkg + ".jpg").delete(); selPkg = null; refresh(); menu.close() },
         act("Move left") { moveGame(item, -1); menu.close() },
         act("Move right") { moveGame(item, 1); menu.close() },
+        act("Set 3D model (.glb)") { pendingPkg = item.pkg; pickFile(11) },
+        act("Remove 3D model") {
+            modelFile(item.pkg).delete(); modelCache.remove(item.pkg)
+            if (selPkg == item.pkg) flow.model = null
+            menu.close()
+        },
         act("Set game music") { pendingSound = "game_" + item.pkg; pickAudio() },
         act("Remove game music") { audio.gameFile(item.pkg).delete(); retrigger(); menu.close() }
     )))
@@ -125,6 +137,63 @@ fun MainActivity.renameGame(item: Item) {
             ed.apply()
             refresh()
         }.setNegativeButton("Cancel", null).show()
+}
+
+@Suppress("DEPRECATION")
+fun MainActivity.pickFile(req: Int) {
+    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), req)
+}
+
+fun MainActivity.saveFont(uri: Uri) {
+    Thread {
+        val tmp = File(filesDir, "font_tmp")
+        var ok = false
+        try {
+            contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            val h = ByteArray(4)
+            tmp.inputStream().use { it.read(h) }
+            val tag = String(h, Charsets.ISO_8859_1)
+            val isFont = tag == "\u0000\u0001\u0000\u0000" || tag == "OTTO" || tag == "true" || tag == "ttcf"
+            ok = isFont && tmp.length() < 30_000_000L &&
+                android.graphics.Typeface.createFromFile(tmp) != null
+        } catch (e: Exception) { }
+        if (ok) { fontFile().delete(); ok = tmp.renameTo(fontFile()) } else tmp.delete()
+        runOnUiThread {
+            if (ok) loadFont()
+            Toast.makeText(this, if (ok) "Font applied" else "That isn’t a .ttf or .otf font", Toast.LENGTH_SHORT).show()
+            menu.invalidate()
+        }
+    }.start()
+}
+
+fun MainActivity.saveModel(uri: Uri) {
+    val pkg = pendingPkg ?: return
+    Thread {
+        val tmp = File(models(), "tmp.glb")
+        var m: GlbModel? = null
+        var err: String? = null
+        try {
+            contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+            if (tmp.length() <= 0L || tmp.length() > 80_000_000L) throw Exception("Couldn’t use that file (max 80 MB)")
+            m = GlbModel.parse(tmp.readBytes())
+        } catch (e: Throwable) { err = e.message ?: "Couldn’t read that model" }
+        if (m != null) {
+            modelFile(pkg).delete()
+            if (!tmp.renameTo(modelFile(pkg))) { err = "Couldn’t save the model"; m = null }
+        } else tmp.delete()
+        val result = m
+        val msg = err
+        runOnUiThread {
+            if (result != null) {
+                cacheModel(pkg, result)
+                if (selPkg == pkg) flow.model = result
+                Toast.makeText(this, "3D model set (${result.triangles} triangles)", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, msg ?: "Couldn’t use that model", Toast.LENGTH_LONG).show()
+            }
+            menu.close()
+        }
+    }.start()
 }
 
 @Suppress("DEPRECATION")

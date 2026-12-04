@@ -21,6 +21,7 @@ class Hud(private val view: View) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; isFakeBoldText = true }
     private val bt = Path()
+    fun setFont(t: android.graphics.Typeface?) { tp.typeface = t; view.invalidate() }
     private var toastName: String? = null
     private var toastP = 0f
     private var toastAnim: ValueAnimator? = null
