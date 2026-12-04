@@ -49,3 +49,24 @@ fun makeArt(d: Drawable, label: String): Pair<Bitmap, Bitmap> {
     ac.drawText(t, 16f, 296f, tp)
     return n to a
 }
+
+// Generated tile for HTML games: colour picked from the name, with a </> mark
+fun makeHtmlArt(label: String): Pair<Bitmap, Bitmap> {
+    val hue = ((label.hashCode() % 360) + 360) % 360
+    val c1 = Color.HSVToColor(floatArrayOf(hue.toFloat(), .55f, .95f))
+    val c2 = Color.HSVToColor(floatArrayOf(((hue + 45) % 360).toFloat(), .75f, .55f))
+    fun draw(size: Int, round: Boolean): Bitmap {
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val s = size.toFloat()
+        if (round) c.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, s, s), s * .2f, s * .2f, Path.Direction.CW) })
+        c.drawRect(0f, 0f, s, s, Paint().apply { shader = LinearGradient(0f, 0f, s, s, c1, c2, Shader.TileMode.CLAMP) })
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = s * .36f; isFakeBoldText = true; textAlign = Paint.Align.CENTER
+            setShadowLayer(s * .02f, 0f, s * .01f, 0x66000000)
+        }
+        c.drawText("</>", s / 2, s / 2 + tp.textSize * .35f, tp)
+        return b
+    }
+    return draw(256, true) to draw(320, false)
+}

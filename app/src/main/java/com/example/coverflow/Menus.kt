@@ -14,6 +14,7 @@ fun MainActivity.openSettings() { menu.open(rootMenu()) }
 fun MainActivity.rootMenu(): Menu = Menu("Settings", listOf(
     hdr("Library"),
     act("Add a game…") { loadAddGame() },
+    act("Add HTML game…") { pickFile(12) },
     cyc("Sort", { sortNames[sort] }) { d ->
         sort = (sort + d + 3) % 3; prefs.edit().putInt("sort", sort).apply(); refresh()
     },
@@ -74,7 +75,8 @@ fun MainActivity.bgMenu(): Menu = Menu("Background picture", listOf(
 fun MainActivity.gameMenu(item: Item) {
     if (item.pkg == SETTINGS_PKG) { openSettings(); return }
     menu.open(Menu(item.label, listOf(
-        act("Hide from library") { hideGame(item); menu.close() },
+        if (item.pkg.startsWith("html:")) act("Delete HTML game") { deleteHtml(item); menu.close() }
+        else act("Hide from library") { hideGame(item); menu.close() },
         act("Rename") { menu.close(); renameGame(item) },
         act("Set cover image") { pendingPkg = item.pkg; pickImage(7) },
         act("Remove cover image") { File(covers(), item.pkg + ".jpg").delete(); selPkg = null; refresh(); menu.close() },
@@ -152,6 +154,46 @@ fun MainActivity.renameGame(item: Item) {
 @Suppress("DEPRECATION")
 fun MainActivity.pickFile(req: Int) {
     startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), req)
+}
+
+fun MainActivity.deleteHtml(item: Item) {
+    File(htmlDir(), item.pkg.removePrefix("html:") + ".html").delete()
+    File(covers(), item.pkg + ".jpg").delete()
+    modelFile(item.pkg).delete(); modelCache.remove(item.pkg)
+    prefs.edit().remove("name_" + item.pkg).remove("orient_" + item.pkg).remove("last_" + item.pkg).apply()
+    selPkg = null
+    refresh()
+}
+
+fun MainActivity.saveHtml(uri: Uri) {
+    Thread {
+        var name = "HTML game"
+        try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) name = it.getString(0) ?: name
+            }
+        } catch (e: Exception) { }
+        val base = name.substringBeforeLast('.', name).trim().ifEmpty { "HTML game" }
+        val id = "h" + System.currentTimeMillis().toString(36)
+        val f = File(htmlDir(), "$id.html")
+        var ok = false
+        try {
+            contentResolver.openInputStream(uri)?.use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            val head = f.inputStream().use { s ->
+                val b = ByteArray(4096); val n = s.read(b)
+                if (n > 0) String(b, 0, n, Charsets.UTF_8).lowercase() else ""
+            }
+            val lower = name.lowercase()
+            ok = f.length() in 1L..60_000_000L &&
+                (lower.endsWith(".html") || lower.endsWith(".htm") || "<html" in head || "<!doctype" in head)
+        } catch (e: Exception) { }
+        if (ok) prefs.edit().putString("name_html:$id", base).apply() else f.delete()
+        runOnUiThread {
+            if (ok) { pendingFocus = "html:$id"; refresh() }
+            Toast.makeText(this, if (ok) "Added “$base”" else "That doesn’t look like an HTML file", Toast.LENGTH_SHORT).show()
+            menu.close()
+        }
+    }.start()
 }
 
 fun MainActivity.saveFont(uri: Uri) {

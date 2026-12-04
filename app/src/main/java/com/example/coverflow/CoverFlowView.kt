@@ -395,7 +395,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
 
         // Right side: the game's 3D model (or its big icon) with the name underneath
         if (model != null) drawModel(c, rx, h * .46f, h * .52f)
-        else if (a > .02f) tile3d(c, items[idx], rx, h * .45f, h * .36f, (255 * a).toInt(), 0f, 0f, 1f, false)
+        else if (a > .02f) tile3d(c, items[idx], rx, h * .45f, h * .36f, (255 * a).toInt(), 0f, 0f, 0f, false)
         if (a > .02f) {
             val cur = items[idx]
             val avail = w * .44f
@@ -421,7 +421,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
                 c.drawBitmap(glow, null, RectF(colX - r, y - r, colX + r, y + r), p)
                 p.alpha = 255
             }
-            tile3d(c, items[i], colX, y, size, (150 + 105 * near).toInt(), 0f, 0f, near, false)
+            tile3d(c, items[i], colX, y, size, (150 + 105 * near).toInt(), 0f, 0f, 0f, false)
             val lx = colX + size / 2 + w * .02f
             xt.textAlign = Paint.Align.LEFT; xt.textSize = h * (.04f + .02f * near)
             val tw = xt.measureText(items[i].label)

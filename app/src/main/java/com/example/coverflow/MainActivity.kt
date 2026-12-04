@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     var pendingPkg: String? = null
     var pendingSound: String? = null
     var pendingBg = 0
-    private var pendingFocus: String? = null
+    var pendingFocus: String? = null
     private var firstLoad = true
     private var rxOn = false
     val prefs by lazy { getSharedPreferences("library", MODE_PRIVATE) }
@@ -198,6 +198,7 @@ class MainActivity : Activity() {
         val tf = try { fontFile().takeIf { it.exists() }?.let { android.graphics.Typeface.createFromFile(it) } } catch (e: Exception) { null }
         flow.typeface = tf; flow.hud.setFont(tf); menu.setFont(tf)
     }
+    fun htmlDir() = File(filesDir, "html").apply { mkdirs() }
     fun covers() = File(filesDir, "covers").apply { mkdirs() }
     fun bgs() = File(filesDir, "bg").apply { mkdirs() }
     fun loadBg() {
@@ -225,6 +226,14 @@ class MainActivity : Activity() {
     // ---------- Actions ----------
     private fun launch(item: Item) {
         if (item.pkg == SETTINGS_PKG) { openSettings(); return }
+        if (item.pkg.startsWith("html:")) {
+            val f = File(htmlDir(), item.pkg.removePrefix("html:") + ".html")
+            if (!f.exists()) return
+            prefs.edit().putLong("last_" + item.pkg, System.currentTimeMillis()).apply()
+            audio.launch()
+            startActivity(Intent(this, HtmlGameActivity::class.java).putExtra("path", f.path).putExtra("title", item.label))
+            return
+        }
         val i = packageManager.getLaunchIntentForPackage(item.pkg) ?: return
         prefs.edit().putLong("last_" + item.pkg, System.currentTimeMillis()).apply()
         audio.launch()
@@ -259,6 +268,7 @@ class MainActivity : Activity() {
             }
         }
         if (req == 8) pendingSound?.let { saveSound(uri, it) }
+        if (req == 12) saveHtml(uri)
         if (req == 10) saveFont(uri)
         if (req == 11) saveModel(uri)
         if (req == 9) saveImage(uri, File(bgs(), "$pendingBg.jpg"), 1920) { loadBg(); menu.invalidate() }
@@ -326,6 +336,13 @@ class MainActivity : Activity() {
             val hidden = set("hidden"); val pinned = set("pinned")
             val order = (prefs.getString("order", "") ?: "").split(",").filter { it.isNotEmpty() }
             val q = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val htmlItems = (htmlDir().listFiles { f -> f.extension == "html" } ?: emptyArray()).map { f ->
+                val pkg = "html:" + f.nameWithoutExtension
+                val label = prefs.getString("name_$pkg", null) ?: f.nameWithoutExtension
+                val (n, a) = makeHtmlArt(label)
+                val cf = File(covers(), "$pkg.jpg")
+                Item(pkg, label, n, a, if (cf.exists()) BitmapFactory.decodeFile(cf.path) else null)
+            }.filter { it.pkg !in hidden }
             val list = pm.queryIntentActivities(q, 0).map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { it.packageName != packageName }
@@ -335,7 +352,7 @@ class MainActivity : Activity() {
                     val (n, a) = makeArt(pm.getApplicationIcon(it), label)
                     val f = File(covers(), it.packageName + ".jpg")
                     Item(it.packageName, label, n, a, if (f.exists()) BitmapFactory.decodeFile(f.path) else null)
-                }
+                }.plus(htmlItems)
             val sorted = when (sort) {
                 1 -> list.sortedWith(compareByDescending<Item> { prefs.getLong("last_" + it.pkg, 0L) }.thenBy { it.label.lowercase() })
                 2 -> list.sortedWith(compareBy<Item> { val i = order.indexOf(it.pkg); if (i < 0) Int.MAX_VALUE else i }.thenBy { it.label.lowercase() })
