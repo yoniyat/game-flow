@@ -81,8 +81,18 @@ fun MainActivity.gameMenu(item: Item) {
         act("Move left") { moveGame(item, -1); menu.close() },
         act("Move right") { moveGame(item, 1); menu.close() },
         act("Set 3D model (.glb)") { pendingPkg = item.pkg; pickFile(11) },
+        act("Rotate 3D model (stand it up)") {
+            if (modelCache[item.pkg] == null) {
+                Toast.makeText(this, "This game has no 3D model", Toast.LENGTH_SHORT).show()
+            } else {
+                val n = (flow.modelOrient + 1) % 6
+                prefs.edit().putInt("orient_" + item.pkg, n).apply()
+                if (selPkg == item.pkg) flow.modelOrient = n
+            }
+            menu.close()
+        },
         act("Remove 3D model") {
-            modelFile(item.pkg).delete(); modelCache.remove(item.pkg)
+            modelFile(item.pkg).delete(); modelCache.remove(item.pkg); prefs.edit().remove("orient_" + item.pkg).apply()
             if (selPkg == item.pkg) flow.model = null
             menu.close()
         },
@@ -186,7 +196,8 @@ fun MainActivity.saveModel(uri: Uri) {
         runOnUiThread {
             if (result != null) {
                 cacheModel(pkg, result)
-                if (selPkg == pkg) flow.model = result
+                prefs.edit().remove("orient_$pkg").apply()
+                if (selPkg == pkg) applyModel(pkg, result)
                 Toast.makeText(this, "3D model set (${result.triangles} triangles)", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, msg ?: "Couldn’t use that model", Toast.LENGTH_LONG).show()

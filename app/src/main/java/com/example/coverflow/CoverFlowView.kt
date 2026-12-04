@@ -42,6 +42,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     var emptyHint = ""
     var typeface: Typeface? = null
         set(t) { field = t; txt.typeface = t; mark.typeface = t; xt.typeface = t; invalidate() }
+    var modelOrient = 0
     var model: GlbModel? = null
         set(m) { field = m; modelBmp = null; invalidate() }
     var onLaunch: (Item) -> Unit = {}
@@ -196,10 +197,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     private val gd = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean { anim?.cancel(); handled = false; return true }
         override fun onScroll(a: MotionEvent?, b: MotionEvent, dx: Float, dy: Float): Boolean {
-            pos = (pos + dx / step()).coerceIn(0f, max(0, items.size - 1).toFloat()); tickCheck(); invalidate(); return true
+            pos = (pos + (if (mode == 0) dy else dx) / step()).coerceIn(0f, max(0, items.size - 1).toFloat()); tickCheck(); invalidate(); return true
         }
         override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
-            handled = true; snap(pos - vx / step() * .15f); return true
+            handled = true; snap(pos - (if (mode == 0) vy else vx) / step() * .15f); return true
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             handled = true
@@ -269,8 +270,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         bg.shader = if (mode == 0) {
-            val mid = ArgbEvaluator().evaluate(.5f, bgB, bgA) as Int
-            LinearGradient(0f, 0f, 0f, h, intArrayOf(bgB, mid, bgA), floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
+            val ev = ArgbEvaluator()
+            val mid = ev.evaluate(.3f, bgB, bgA) as Int
+            val low = ev.evaluate(.4f, bgA, 0xFF000000.toInt()) as Int
+            LinearGradient(0f, 0f, 0f, h, intArrayOf(bgB, mid, low), floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
         } else RadialGradient(w / 2, h * .35f, max(w, h) * .8f, bgA, bgB, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, bg)
         val bi = bgImage
@@ -307,7 +310,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         val cur = items[pos.roundToInt().coerceIn(0, items.size - 1)]
         val hint = "A / tap: launch · X / long-press: game options · Start: settings"
         if (mode == 0) {
-            txt.textSize = 32f; txt.alpha = 150
+            txt.textSize = 30f; txt.alpha = 110
             c.drawText(hint, w / 2, h * .96f, txt)
         } else {
             txt.textSize = 58f; c.drawText(cur.label, w / 2, h * .86f, txt)
@@ -323,19 +326,19 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     private val xl = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
     private val xt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
-    private fun xmbSel() = width * .23f
-    private fun xmbStep() = min(height * .27f, width * .2f)
-    private fun xmbX(d: Float) = xmbSel() + d * xmbStep() + d.coerceIn(-1f, 1f) * height * .07f
-    private fun xmbSize(near: Float) = height * (.115f + .085f * near)
+    // Vertical list on the left, model (or big icon) and name on the right
+    private fun xmbStep() = height * .17f
+    private fun xmbCol() = width * .1f
+    private fun xmbY(d: Float) = height * .5f + d * xmbStep() + d.coerceIn(-1f, 1f) * height * .04f
+    private fun xmbSize(near: Float) = height * (.095f + .06f * near)
 
     private fun xmbTap(x: Float, y: Float) {
-        val h = height.toFloat()
-        if (y in h * .44f..h * .62f) { launchCurrent(); return }
+        if (x > width * .46f) { launchCurrent(); return }
         var best = -1; var bd = Float.MAX_VALUE
         for (i in items.indices) {
             val d = i - pos
-            val dx = abs(x - xmbX(d))
-            if (dx < bd && dx < xmbSize(1f - min(1f, abs(d))) * .75f) { bd = dx; best = i }
+            val dy = abs(y - xmbY(d))
+            if (dy < bd && dy < xmbSize(1f - min(1f, abs(d))) * .75f) { bd = dy; best = i }
         }
         if (best < 0) return
         if (best == pos.roundToInt()) launchCurrent() else snap(best.toFloat())
@@ -353,10 +356,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
                 if (first) { wave.moveTo(x, y); first = false } else wave.lineTo(x, y)
                 x += 20f
             }
-            xl.strokeWidth = max(2f, h * .004f); xl.alpha = 150 - 40 * k
+            xl.strokeWidth = max(2f, h * .004f); xl.alpha = 70 - 20 * k
             c.drawPath(wave, xl)
             wave.lineTo(w + 20f, h); wave.lineTo(0f, h); wave.close()
-            xp.alpha = 46 - 10 * k
+            xp.alpha = 20 - 5 * k
             c.drawPath(wave, xp)
         }
     }
@@ -368,66 +371,64 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     private fun requestModelFrame() {
         val m = model ?: return
         if (!modelBusy.compareAndSet(false, true)) return
+        val ori = modelOrient
         val yaw = ((System.nanoTime() / 1_000_000L) % 18000L) / 18000f * tau
         modelExec.execute {
-            try { val b = m.render(yaw); if (model === m) modelBmp = b } catch (e: Exception) { }
+            try { val b = m.render(yaw, ori); if (model === m) modelBmp = b } catch (e: Exception) { }
             finally { modelBusy.set(false) }
         }
     }
 
-    private fun drawModel(c: Canvas, w: Float, h: Float) {
+    private fun drawModel(c: Canvas, cx: Float, cy: Float, box: Float) {
         requestModelFrame()
         val b = modelBmp ?: return
-        val box = h * .36f; val cx = w / 2; val cy = h * .765f
         fillP.color = 0x30000000
         c.drawOval(RectF(cx - box * .34f, cy + box * .40f, cx + box * .34f, cy + box * .50f), fillP)
         c.drawBitmap(b, null, RectF(cx - box / 2, cy - box / 2, cx + box / 2, cy + box / 2), p)
     }
 
     private fun flowXmb(c: Canvas, w: Float, h: Float) {
-        val cy = h * .24f
+        val colX = xmbCol(); val rx = w * .7f
         xt.setShadowLayer(h * .006f, 0f, h * .002f, 0x66000000)
-        if (model != null) drawModel(c, w, h)
-        for (i in order()) {
-            val d = i - pos
-            if (abs(d) > 7) continue
-            val near = 1f - min(1f, abs(d))
-            val sg = d.coerceIn(-1f, 1f)
-            val x = xmbX(d); val size = xmbSize(near)
-            if (x < -size || x > w + size) continue
-            if (near > .02f) {
-                val r = size * .95f
-                p.alpha = (110 * near).toInt()
-                c.drawBitmap(glow, null, RectF(x - r, cy - r, x + r, cy + r), p)
-                p.alpha = 255
-            }
-            tile3d(c, items[i], x, cy - near * size * .03f, size, (165 + 90 * near).toInt(), -sg * 22f, abs(sg) * size * .18f, near, false)
-            if (near > .05f) {
-                xt.textAlign = Paint.Align.CENTER; xt.textSize = h * .045f; xt.alpha = (255 * near).toInt()
-                c.drawText(items[i].label, x, cy + size / 2 + h * .055f, xt)
-            }
-        }
-        // Selected game as a list entry under the row
         val idx = pos.roundToInt().coerceIn(0, items.size - 1)
         val a = 1f - min(1f, abs(pos - idx) * 2f)
+
+        // Right side: the game's 3D model (or its big icon) with the name underneath
+        if (model != null) drawModel(c, rx, h * .46f, h * .52f)
+        else if (a > .02f) tile3d(c, items[idx], rx, h * .45f, h * .36f, (255 * a).toInt(), 0f, 0f, 1f, false)
         if (a > .02f) {
             val cur = items[idx]
-            val isz = h * .12f
-            var tx = xmbSel() - isz / 2
-            if (model == null) {
-                tile(c, cur, xmbSel(), h * .54f, isz, (255 * a).toInt(), 0, 0f)
-                tx = xmbSel() + isz / 2 + h * .05f
-            }
-            val avail = w - tx - w * .04f
-            xt.textAlign = Paint.Align.LEFT; xt.textSize = h * .066f
+            val avail = w * .44f
+            xt.textAlign = Paint.Align.CENTER; xt.textSize = h * .07f
             val tw = xt.measureText(cur.label)
             if (tw > avail) xt.textSize *= avail / tw
             xt.alpha = (255 * a).toInt()
-            c.drawText(cur.label, tx, h * .525f, xt)
-            xl.strokeWidth = max(2f, h * .004f); xl.alpha = (255 * a).toInt()
-            c.drawLine(tx, h * .54f, w - w * .02f, h * .54f, xl)
-            xt.textSize = h * .045f; xt.alpha = (200 * a).toInt()
-            c.drawText("${idx + 1} of ${items.size}", tx, h * .595f, xt)
+            c.drawText(cur.label, rx, h * .82f, xt)
+            xt.textSize = h * .042f; xt.alpha = (190 * a).toInt()
+            c.drawText("${idx + 1} of ${items.size}", rx, h * .885f, xt)
+        }
+
+        // Left side: vertical list of games
+        for (i in order()) {
+            val d = i - pos
+            if (abs(d) > 4) continue
+            val near = 1f - min(1f, abs(d))
+            val y = xmbY(d); val size = xmbSize(near)
+            if (y < -size || y > h + size) continue
+            if (near > .02f) {
+                val r = size * .95f
+                p.alpha = (110 * near).toInt()
+                c.drawBitmap(glow, null, RectF(colX - r, y - r, colX + r, y + r), p)
+                p.alpha = 255
+            }
+            tile3d(c, items[i], colX, y, size, (150 + 105 * near).toInt(), 0f, 0f, near, false)
+            val lx = colX + size / 2 + w * .02f
+            xt.textAlign = Paint.Align.LEFT; xt.textSize = h * (.04f + .02f * near)
+            val tw = xt.measureText(items[i].label)
+            val avail = w * .44f - lx
+            if (tw > avail) xt.textSize *= avail / tw
+            xt.alpha = (140 + 115 * near).toInt()
+            c.drawText(items[i].label, lx, y + xt.textSize * .35f, xt)
         }
         xt.clearShadowLayer()
     }

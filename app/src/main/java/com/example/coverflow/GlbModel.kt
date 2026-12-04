@@ -16,7 +16,7 @@ import kotlin.math.sqrt
 
 // Loads a binary glTF (.glb) and draws it with a small software rasteriser (no extra libraries).
 // Supports meshes, node transforms, base colour and base colour textures. No animations or Draco.
-class GlbModel private constructor(private val prims: List<Prim>) {
+class GlbModel private constructor(private val prims: List<Prim>, val guessOrient: Int) {
 
     private class Prim(
         val pos: FloatArray, val nrm: FloatArray, val uv: FloatArray?, val idx: IntArray,
@@ -240,6 +240,8 @@ class GlbModel private constructor(private val prims: List<Prim>) {
                 z0 = min(z0, p.pos[i * 3 + 2]); z1 = max(z1, p.pos[i * 3 + 2])
             }
             val cx = (x0 + x1) / 2; val cy = (y0 + y1) / 2; val cz = (z0 + z1) / 2
+            // Z-up exports are much taller along Z than Y: start them upright
+            val guess = if ((z1 - z0) > (y1 - y0) * 1.25f && (z1 - z0) >= (x1 - x0)) 1 else 0
             var rad = 1e-6f
             for (p in list) for (i in 0 until p.pos.size / 3) {
                 val dx = p.pos[i * 3] - cx; val dy = p.pos[i * 3 + 1] - cy; val dz = p.pos[i * 3 + 2] - cz
@@ -250,7 +252,7 @@ class GlbModel private constructor(private val prims: List<Prim>) {
                 p.pos[i * 3 + 1] = (p.pos[i * 3 + 1] - cy) / rad
                 p.pos[i * 3 + 2] = (p.pos[i * 3 + 2] - cz) / rad
             }
-            return GlbModel(list)
+            return GlbModel(list, guess)
         }
     }
 
@@ -263,7 +265,16 @@ class GlbModel private constructor(private val prims: List<Prim>) {
     private val sx = FloatArray(maxV); private val sy = FloatArray(maxV); private val sz = FloatArray(maxV)
     private val dl = FloatArray(maxV)
 
-    fun render(yaw: Float, pitch: Float = .3f): Bitmap {
+    // orient: 0 as-is, 1 Z-up, 2 -Z-up, 3 upside down, 4 X-up, 5 -X-up
+    fun render(yaw: Float, orient: Int = 0, pitch: Float = .3f): Bitmap {
+        val o = when (orient) {
+            1 -> floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, -1f, 0f)
+            2 -> floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 1f, 0f)
+            3 -> floatArrayOf(1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, -1f)
+            4 -> floatArrayOf(0f, -1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+            5 -> floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)
+            else -> floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        }
         java.util.Arrays.fill(px, 0)
         java.util.Arrays.fill(zb, -1e9f)
         val cy = cos(yaw); val sy0 = sin(yaw); val cp = cos(pitch); val sp = sin(pitch)
@@ -274,11 +285,13 @@ class GlbModel private constructor(private val prims: List<Prim>) {
         for (pr in prims) {
             val nv = pr.pos.size / 3
             for (i in 0 until nv) {
-                val x = pr.pos[i * 3]; val y = pr.pos[i * 3 + 1]; val z = pr.pos[i * 3 + 2]
+                val qx = pr.pos[i * 3]; val qy = pr.pos[i * 3 + 1]; val qz = pr.pos[i * 3 + 2]
+                val x = o[0] * qx + o[1] * qy + o[2] * qz; val y = o[3] * qx + o[4] * qy + o[5] * qz; val z = o[6] * qx + o[7] * qy + o[8] * qz
                 val x1 = cy * x + sy0 * z; val z1 = -sy0 * x + cy * z
                 val y2 = cp * y - sp * z1; val z2 = sp * y + cp * z1
                 sx[i] = half + x1 * sc; sy[i] = half - y2 * sc; sz[i] = z2
-                val nx = pr.nrm[i * 3]; val ny = pr.nrm[i * 3 + 1]; val nz = pr.nrm[i * 3 + 2]
+                val mx = pr.nrm[i * 3]; val my = pr.nrm[i * 3 + 1]; val mz = pr.nrm[i * 3 + 2]
+                val nx = o[0] * mx + o[1] * my + o[2] * mz; val ny = o[3] * mx + o[4] * my + o[5] * mz; val nz = o[6] * mx + o[7] * my + o[8] * mz
                 val n1 = cy * nx + sy0 * nz; val nz1 = -sy0 * nx + cy * nz
                 val ny2 = cp * ny - sp * nz1; val nz2 = sp * ny + cp * nz1
                 dl[i] = n1 * lx + ny2 * ly + nz2 * lz

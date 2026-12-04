@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         Triple("Grey", 0xFF30303A, 0xFF050507), Triple("Blue", 0xFF1B3A6B, 0xFF040A18),
         Triple("Purple", 0xFF4A2A7A, 0xFF0A0614), Triple("Red", 0xFF6B1B1B, 0xFF180404),
         Triple("Green", 0xFF1B5A32, 0xFF04120A), Triple("Black", 0xFF111111, 0xFF000000),
-        Triple("Flow", 0xFF14214F, 0xFF03040B), Triple("Wave blue", 0xFF63CBF2, 0xFF0B2A9C)
+        Triple("Flow", 0xFF14214F, 0xFF03040B), Triple("Wave blue", 0xFF2A5F8A, 0xFF050F2E)
     )
     private val settingsItem by lazy {
         val a = makeSettingsArt()
@@ -173,12 +173,16 @@ class MainActivity : Activity() {
         modelCache.remove(pkg); modelCache[pkg] = m
         while (modelCache.size > 3) modelCache.remove(modelCache.keys.first())
     }
+    fun applyModel(pkg: String, m: GlbModel) {
+        flow.modelOrient = prefs.getInt("orient_$pkg", m.guessOrient)
+        flow.model = m
+    }
     // Shows the selected game's own 3D model (if it has one) in the space below the list
     fun showModel(pkg: String?) {
         val token = ++modelToken
         if (pkg == null || pkg == SETTINGS_PKG) { flow.model = null; return }
         val cached = modelCache[pkg]
-        if (cached != null) { flow.model = cached; return }
+        if (cached != null) { applyModel(pkg, cached); return }
         val f = modelFile(pkg)
         flow.model = null
         if (!f.exists()) return
@@ -186,7 +190,7 @@ class MainActivity : Activity() {
             val m = try { GlbModel.parse(f.readBytes()) } catch (e: Throwable) { null }
             runOnUiThread {
                 if (m != null) cacheModel(pkg, m)
-                if (token == modelToken) flow.model = m
+                if (token == modelToken && m != null) applyModel(pkg, m)
             }
         }.start()
     }
@@ -270,8 +274,8 @@ class MainActivity : Activity() {
         }
         if (e.action == KeyEvent.ACTION_DOWN) {
             when (e.keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> { flow.move(-1); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { flow.move(1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> { flow.move(-1); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> { flow.move(1); return true }
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                     if (e.repeatCount == 0) flow.launchCurrent(); return true
                 }
@@ -297,9 +301,12 @@ class MainActivity : Activity() {
                 } else if (abs(x) < 0.3f && abs(y) < 0.3f) lastMenuStick = 0
                 return true
             }
-            if (abs(x) > 0.5f) {
-                val gap = if (abs(x) > 0.9f) 100 else 220
-                if (now - lastStick > gap) { lastStick = now; flow.move(if (x > 0) 1 else -1) }
+            var sy = e.getAxisValue(MotionEvent.AXIS_Y)
+            if (abs(sy) < 0.3f) sy = e.getAxisValue(MotionEvent.AXIS_HAT_Y)
+            val sv = if (abs(x) >= abs(sy)) x else sy
+            if (abs(sv) > 0.5f) {
+                val gap = if (abs(sv) > 0.9f) 100 else 220
+                if (now - lastStick > gap) { lastStick = now; flow.move(if (sv > 0) 1 else -1) }
             } else lastStick = 0
             return true
         }
