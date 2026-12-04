@@ -1,5 +1,6 @@
 package com.example.coverflow
 
+import android.animation.ArgbEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
@@ -112,10 +113,15 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         waveShader = LinearGradient(0f, 0f, w.toFloat(), 0f, intArrayOf(palette[0], palette[1], palette[2]), null, Shader.TileMode.CLAMP)
     }
 
-    private fun drawFx(c: Canvas, w: Float, h: Float) {
+    private fun tick(): Float {
         val ns = System.nanoTime()
         val dt = if (lastNs == 0L) 0f else min(.05f, (ns - lastNs) / 1e9f)
         lastNs = ns; tNow += dt
+        return dt
+    }
+
+    private fun drawFx(c: Canvas, w: Float, h: Float) {
+        val dt = tick()
         for (j in 0..2) {
             val bx = w * (.2f + .3f * j) + sin(tNow * .15f + j * 2f) * w * .08f
             val by = h * (.3f + .25f * (j % 2)) + sin(tNow * .12f + j) * h * .06f
@@ -152,6 +158,7 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     }
 
     private fun s() = min(width * .55f, height * .42f)
+    private fun step() = if (mode == 0) xmbStep() else s() * .3f
 
     private fun tickCheck() {
         val i = pos.roundToInt()
@@ -183,13 +190,14 @@ class CoverFlowView(ctx: Context) : View(ctx) {
     private val gd = GestureDetector(ctx, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean { anim?.cancel(); handled = false; return true }
         override fun onScroll(a: MotionEvent?, b: MotionEvent, dx: Float, dy: Float): Boolean {
-            pos = (pos + dx / (s() * .3f)).coerceIn(0f, max(0, items.size - 1).toFloat()); tickCheck(); invalidate(); return true
+            pos = (pos + dx / step()).coerceIn(0f, max(0, items.size - 1).toFloat()); tickCheck(); invalidate(); return true
         }
         override fun onFling(a: MotionEvent?, b: MotionEvent, vx: Float, vy: Float): Boolean {
-            handled = true; snap(pos - vx / (s() * .3f) * .15f); return true
+            handled = true; snap(pos - vx / step() * .15f); return true
         }
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             handled = true
+            if (mode == 0) { xmbTap(e.x, e.y); return true }
             val cx = width / 2f
             if (abs(e.x - cx) < s() / 2) launchCurrent()
             else snap(pos + if (e.x < cx) -1 else 1)
@@ -254,7 +262,10 @@ class CoverFlowView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
-        bg.shader = RadialGradient(w / 2, h * .35f, max(w, h) * .8f, bgA, bgB, Shader.TileMode.CLAMP)
+        bg.shader = if (mode == 0) {
+            val mid = ArgbEvaluator().evaluate(.5f, bgB, bgA) as Int
+            LinearGradient(0f, 0f, 0f, h, intArrayOf(bgB, mid, bgA), floatArrayOf(0f, .6f, 1f), Shader.TileMode.CLAMP)
+        } else RadialGradient(w / 2, h * .35f, max(w, h) * .8f, bgA, bgB, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, bg)
         val bi = bgImage
         if (bi != null) {
@@ -271,8 +282,13 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             c.drawBitmap(hb, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), p)
             p.alpha = 255
         }
-        if (fx) drawFx(c, w, h)
-        c.drawText("flow", 48f, 100f, mark)
+        if (mode == 0) {
+            if (fx) tick()
+            if (bgImage == null) xmbWaves(c, w, h)
+        } else {
+            if (fx) drawFx(c, w, h)
+            c.drawText("flow", 48f, 100f, mark)
+        }
         hud.draw(c, w, h)
         if (items.isEmpty()) {
             txt.textSize = 44f; txt.alpha = 160
@@ -281,26 +297,105 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             if (fx) postInvalidateOnAnimation()
             return
         }
-        when (mode) { 1 -> flow(c, w, h); 2 -> blades(c, w, h); 3 -> switchRow(c, w, h); else -> flowPs4(c, w, h) }
+        when (mode) { 1 -> flow(c, w, h); 2 -> blades(c, w, h); 3 -> switchRow(c, w, h); else -> flowXmb(c, w, h) }
         val cur = items[pos.roundToInt().coerceIn(0, items.size - 1)]
-        txt.textSize = 58f; c.drawText(cur.label, w / 2, h * .86f, txt)
-        txt.textSize = 34f; txt.alpha = 140
-        c.drawText("A / tap: launch · X / long-press: game options · Start: settings", w / 2, h * .86f + 60f, txt)
+        val hint = "A / tap: launch · X / long-press: game options · Start: settings"
+        if (mode == 0) {
+            txt.textSize = 32f; txt.alpha = 150
+            c.drawText(hint, w / 2, h * .94f, txt)
+        } else {
+            txt.textSize = 58f; c.drawText(cur.label, w / 2, h * .86f, txt)
+            txt.textSize = 34f; txt.alpha = 140
+            c.drawText(hint, w / 2, h * .86f + 60f, txt)
+        }
         txt.alpha = 255
         if (fx) postInvalidateOnAnimation()
     }
 
-    // Default: PS4-style row with a light Cover Flow turn
-    private fun flowPs4(c: Canvas, w: Float, h: Float) {
-        val t = min(h * .29f, w * .19f); val cy = h * .45f
+    // ---- Default "Flow": PSP-style XMB (icon row on top, selected game listed underneath) ----
+    private val xp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val xl = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+    private val xt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    private fun xmbSel() = width * .23f
+    private fun xmbStep() = min(height * .27f, width * .2f)
+    private fun xmbX(d: Float) = xmbSel() + d * xmbStep() + d.coerceIn(-1f, 1f) * height * .07f
+    private fun xmbSize(near: Float) = height * (.13f + .09f * near)
+
+    private fun xmbTap(x: Float, y: Float) {
+        val h = height.toFloat()
+        if (y in h * .42f..h * .6f) { launchCurrent(); return }
+        var best = -1; var bd = Float.MAX_VALUE
+        for (i in items.indices) {
+            val d = i - pos
+            val dx = abs(x - xmbX(d))
+            if (dx < bd && dx < xmbSize(1f - min(1f, abs(d))) * .75f) { bd = dx; best = i }
+        }
+        if (best < 0) return
+        if (best == pos.roundToInt()) launchCurrent() else snap(best.toFloat())
+    }
+
+    private fun xmbWaves(c: Canvas, w: Float, h: Float) {
+        for (k in 0..2) {
+            val base = h * (.58f + .09f * k)
+            val amp = h * (.035f + .012f * k)
+            wave.reset()
+            var x = 0f
+            var first = true
+            while (x <= w + 20f) {
+                val y = base + sin(x / w * (2.4f + .5f * k) + tNow * (.35f + .1f * k) + k * 1.9f) * amp
+                if (first) { wave.moveTo(x, y); first = false } else wave.lineTo(x, y)
+                x += 20f
+            }
+            xl.strokeWidth = max(2f, h * .004f); xl.alpha = 150 - 40 * k
+            c.drawPath(wave, xl)
+            wave.lineTo(w + 20f, h); wave.lineTo(0f, h); wave.close()
+            xp.alpha = 46 - 10 * k
+            c.drawPath(wave, xp)
+        }
+    }
+
+    private fun flowXmb(c: Canvas, w: Float, h: Float) {
+        val cy = h * .26f
+        xt.setShadowLayer(h * .006f, 0f, h * .002f, 0x66000000)
         for (i in order()) {
             val d = i - pos
-            if (abs(d) > 5) continue
+            if (abs(d) > 7) continue
             val near = 1f - min(1f, abs(d))
-            val sg = d.coerceIn(-1f, 1f)
-            val x = w / 2 + d * t * 1.06f + sg * t * .2f
-            tile3d(c, items[i], x, cy - near * t * .05f, t * (1f + .32f * near), (150 + 105 * near).toInt(), -sg * 22f, abs(sg) * t * .18f, near)
+            val x = xmbX(d); val size = xmbSize(near)
+            if (x < -size || x > w + size) continue
+            if (near > .02f) {
+                val r = size * .95f
+                p.alpha = (110 * near).toInt()
+                c.drawBitmap(glow, null, RectF(x - r, cy - r, x + r, cy + r), p)
+                p.alpha = 255
+            }
+            tile(c, items[i], x, cy, size, (165 + 90 * near).toInt(), 0, 0f)
+            if (near > .05f) {
+                xt.textAlign = Paint.Align.CENTER; xt.textSize = h * .045f; xt.alpha = (255 * near).toInt()
+                c.drawText(items[i].label, x, cy + size / 2 + h * .06f, xt)
+            }
         }
+        // Selected game as a list entry under the row
+        val idx = pos.roundToInt().coerceIn(0, items.size - 1)
+        val a = 1f - min(1f, abs(pos - idx) * 2f)
+        if (a > .02f) {
+            val cur = items[idx]
+            val isz = h * .13f
+            tile(c, cur, xmbSel(), h * .5f, isz, (255 * a).toInt(), 0, 0f)
+            val tx = xmbSel() + isz / 2 + h * .05f
+            val avail = w - tx - w * .04f
+            xt.textAlign = Paint.Align.LEFT; xt.textSize = h * .066f
+            val tw = xt.measureText(cur.label)
+            if (tw > avail) xt.textSize *= avail / tw
+            xt.alpha = (255 * a).toInt()
+            c.drawText(cur.label, tx, h * .485f, xt)
+            xl.strokeWidth = max(2f, h * .004f); xl.alpha = (255 * a).toInt()
+            c.drawLine(tx, h * .50f, w - w * .02f, h * .50f, xl)
+            xt.textSize = h * .045f; xt.alpha = (200 * a).toInt()
+            c.drawText("${idx + 1} of ${items.size}", tx, h * .55f, xt)
+        }
+        xt.clearShadowLayer()
     }
 
     // Classic Cover Flow
@@ -350,6 +445,23 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         for (i in order()) {
             val d = i - pos
             if (abs(d) > 7) continue
+                val near = 1f - min(1f, abs(d))
+            val pw = s * (.55f + .5f * near)
+            val x = w / 2 + d * s * .6f + d.coerceIn(-1f, 1f) * s * .25f
+            val r = RectF(x - pw / 2, cy - ph / 2, x + pw / 2, cy + ph / 2)
+            fillP.color = Color.argb((90 + 70 * near).toInt(), 0, 0, 0)
+            c.drawRoundRect(r, 18f, 18f, fillP)
+            bp.strokeWidth = 3f; bp.color = Color.argb((90 + 165 * near).toInt(), 139, 197, 63)
+            c.drawRoundRect(r, 18f, 18f, bp)
+            tile(c, items[i], x, cy - ph * .06f, pw * .78f, (140 + 115 * near).toInt(), 0, 0f)
+        }
+    }
+
+    private fun switchRow(c: Canvas, w: Float, h: Float) {
+        val t = min(h * .26f, w * .17f); val cy = h * .45f
+        for (i in order()) {
+            val d = i - pos
+            if (abs(d) > 7) continue
             val near = 1f - min(1f, abs(d))
             val x = w / 2 + d * t * 1.12f + d.coerceIn(-1f, 1f) * t * .06f
             tile(c, items[i], x, cy - near * t * .06f, t * (1f + .12f * near), (170 + 85 * near).toInt(), Color.argb((255 * near).toInt(), 0, 195, 227), 8f)
@@ -361,4 +473,4 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             c.drawCircle(w / 2 + (j - (k - 1) / 2f) * 34f, h * .72f, if (j == sel) 9f else 6f, fillP)
         }
     }
-}
+} -
