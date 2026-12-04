@@ -445,23 +445,6 @@ class CoverFlowView(ctx: Context) : View(ctx) {
         for (i in order()) {
             val d = i - pos
             if (abs(d) > 7) continue
-                val near = 1f - min(1f, abs(d))
-            val pw = s * (.55f + .5f * near)
-            val x = w / 2 + d * s * .6f + d.coerceIn(-1f, 1f) * s * .25f
-            val r = RectF(x - pw / 2, cy - ph / 2, x + pw / 2, cy + ph / 2)
-            fillP.color = Color.argb((90 + 70 * near).toInt(), 0, 0, 0)
-            c.drawRoundRect(r, 18f, 18f, fillP)
-            bp.strokeWidth = 3f; bp.color = Color.argb((90 + 165 * near).toInt(), 139, 197, 63)
-            c.drawRoundRect(r, 18f, 18f, bp)
-            tile(c, items[i], x, cy - ph * .06f, pw * .78f, (140 + 115 * near).toInt(), 0, 0f)
-        }
-    }
-
-    private fun switchRow(c: Canvas, w: Float, h: Float) {
-        val t = min(h * .26f, w * .17f); val cy = h * .45f
-        for (i in order()) {
-            val d = i - pos
-            if (abs(d) > 7) continue
             val near = 1f - min(1f, abs(d))
             val x = w / 2 + d * t * 1.12f + d.coerceIn(-1f, 1f) * t * .06f
             tile(c, items[i], x, cy - near * t * .06f, t * (1f + .12f * near), (170 + 85 * near).toInt(), Color.argb((255 * near).toInt(), 0, 195, 227), 8f)
@@ -473,4 +456,4 @@ class CoverFlowView(ctx: Context) : View(ctx) {
             c.drawCircle(w / 2 + (j - (k - 1) / 2f) * 34f, h * .72f, if (j == sel) 9f else 6f, fillP)
         }
     }
-} -
+}
