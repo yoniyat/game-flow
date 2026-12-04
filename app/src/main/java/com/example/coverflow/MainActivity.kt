@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     var style = 0
     var layout = 0
     var fx = true
-    var themeIdx = 6
+    var themeIdx = 7
     private var lastStick = 0L
     private var lastMenuStick = 0L
     var pendingPkg: String? = null
@@ -52,13 +52,13 @@ class MainActivity : Activity() {
     val sortNames = listOf("A–Z", "Recently played", "My order")
     val styleNames = listOf("Normal icons", "Album covers", "Game covers")
     val layoutNames = listOf("Flow", "Cover Flow", "Xbox 360 style", "Switch style")
-    val layoutThemes = listOf(6, 0, 4, 5)
+    val layoutThemes = listOf(7, 0, 4, 5)
     val dwellOptions = listOf(1000L, 2000L, 3000L, 5000L)
     val themes = listOf(
         Triple("Grey", 0xFF30303A, 0xFF050507), Triple("Blue", 0xFF1B3A6B, 0xFF040A18),
         Triple("Purple", 0xFF4A2A7A, 0xFF0A0614), Triple("Red", 0xFF6B1B1B, 0xFF180404),
         Triple("Green", 0xFF1B5A32, 0xFF04120A), Triple("Black", 0xFF111111, 0xFF000000),
-        Triple("Flow", 0xFF14214F, 0xFF03040B)
+        Triple("Flow", 0xFF14214F, 0xFF03040B), Triple("Wave blue", 0xFF63CBF2, 0xFF0B2A9C)
     )
     private val settingsItem by lazy {
         val a = makeSettingsArt()
@@ -84,7 +84,7 @@ class MainActivity : Activity() {
         fx = prefs.getBoolean("fx", true)
         hoverOn = prefs.getBoolean("hover", true)
         dwellMs = prefs.getLong("dwell", 2000L)
-        themeIdx = prefs.getInt("theme5", 6).coerceIn(0, themes.size - 1)
+        themeIdx = prefs.getInt("theme5", 7).coerceIn(0, themes.size - 1)
         audio.sound = prefs.getBoolean("sound", true)
         audio.musicOn = prefs.getBoolean("music", true)
         audio.loadScroll()
